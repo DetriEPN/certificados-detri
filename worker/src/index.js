@@ -12,7 +12,7 @@
 // la cola de envío vive en el navegador.
 //
 // Secretos: APP_PASSWORD, SESSION_SECRET, GMAIL_USER, GMAIL_APP_PASSWORD
-// Variable: ORIGEN (dominio permitido por CORS)
+// Variable: ORIGEN (dominios permitidos por CORS, separados por comas)
 // D1 (binding DB): esquema en schema.sql
 // Variable opcional: CUPO_DIARIO (por defecto 500, el tope aproximado de Gmail por SMTP)
 // El PDF de fondo (base64) se inserta en FONDO_B64 con armar.mjs; el repositorio solo guarda el marcador.
@@ -31,8 +31,11 @@ const fallos = new Map();
 
 export default {
   async fetch(req, env) {
+    // ORIGEN admite varios dominios separados por comas; se responde solo el que hizo la petición.
+    const permitidos = (env.ORIGEN || '').split(',').map((o) => o.trim()).filter(Boolean);
+    const origen = req.headers.get('Origin') || '';
     const cors = {
-      'Access-Control-Allow-Origin': env.ORIGEN || 'null',
+      'Access-Control-Allow-Origin': permitidos.includes(origen) ? origen : (permitidos[0] || 'null'),
       'Access-Control-Allow-Headers': 'Content-Type, Authorization',
       'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
       'Vary': 'Origin',
