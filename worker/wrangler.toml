@@ -1,0 +1,6 @@
+name = "detri-certificados"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+[vars]
+ORIGEN = "http://localhost:4321"

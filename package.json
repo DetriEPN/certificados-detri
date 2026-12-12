@@ -1,0 +1,18 @@
+{
+  "name": "certificados-detri",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview"
+  },
+  "dependencies": {
+    "@fontsource/roboto-condensed": "^5.3.1",
+    "@pdf-lib/fontkit": "^1.1.1",
+    "astro": "^7.3.8",
+    "exceljs": "^4.4.0",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^6.5.438"
+  }
+}

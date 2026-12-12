@@ -1,0 +1,70 @@
+---
+// Adornos por zonas, sin encimarse:
+//   izquierda: radioenlace terrestre (torre) · derecha: enlace satelital · abajo: señal.
+// Onda portadora: períodos de más para que el desplazamiento no tenga cortes.
+const onda = 'M0 28' + ' q 25 -30 50 0 t 50 0'.repeat(40);
+const arcos = [18, 31, 44];
+// Torre en celosía: los montantes se juntan hacia arriba.
+const niveles = [300, 250, 204, 162, 124, 90];
+const medio = (y) => 10 + ((y - 90) / 210) * 38;
+const celosia = niveles.slice(1).map((y, i) => {
+  const abajo = niveles[i];
+  return `M${60 - medio(abajo)} ${abajo} L${60 + medio(y)} ${y} H${60 - medio(y)} L${60 + medio(abajo)} ${abajo}`;
+}).join(' ');
+---
+
+<div class="marco" aria-hidden="true">
+  <i class="esquina rayas"></i>
+  <i class="esquina rojo"></i>
+
+  <svg class="torre" viewBox="0 0 120 305">
+    <path class="linea" d={`M12 300 L50 90 M108 300 L70 90 ${celosia} M60 90 V42`} />
+    <rect x="38" y="62" width="9" height="32" rx="3" />
+    <rect x="73" y="62" width="9" height="32" rx="3" />
+    <circle class="blanco" cx="82" cy="150" r="13" />
+    <circle cx="82" cy="150" r="4" />
+    <circle class="baliza" cx="60" cy="40" r="6" />
+    {arcos.map((r, i) => (
+      <path class="rf" style={`--i:${i}`} d={`M${60 - r * 0.7} ${40 - r * 0.7} A${r} ${r} 0 0 0 ${60 - r * 0.7} ${40 + r * 0.7} M${60 + r * 0.7} ${40 - r * 0.7} A${r} ${r} 0 0 1 ${60 + r * 0.7} ${40 + r * 0.7}`} />
+    ))}
+    <path class="linea" d="M2 302 H118" />
+  </svg>
+
+  <svg class="satelite" viewBox="0 0 120 90">
+    <g transform="rotate(-18 60 35)">
+      {[4, 80].map((x) => (
+        <g>
+          <rect class="panel" x={x} y="22" width="36" height="26" rx="2" />
+          <path class="rejilla" d={`M${x + 12} 22 v26 M${x + 24} 22 v26 M${x} 35 h36`} />
+        </g>
+      ))}
+      <path class="linea" d="M40 35 H80" />
+      <rect x="48" y="20" width="24" height="30" rx="5" />
+      <path class="linea" d="M60 50 V60 M50 68 Q60 54 70 68" />
+    </g>
+  </svg>
+
+  <i class="enlace-sat"></i>
+
+  <svg class="plato" viewBox="0 0 120 130">
+    <path class="blanco" d="M24 28 C8 70 46 108 94 92 Z" />
+    <path class="linea" d="M59 60 L86 32 M40 82 L86 32" />
+    <circle class="baliza" cx="87" cy="31" r="6" />
+    <path d="M46 90 L66 92 L76 124 H36 Z" />
+    <path class="linea" d="M18 127 H96" />
+    {[14, 25].map((r, i) => (
+      <path class="rf" style={`--i:${i}`} d={`M87 ${31 - r} A${r} ${r} 0 0 1 ${87 + r} 31`} />
+    ))}
+  </svg>
+
+</div>
+
+<div class="banda" aria-hidden="true">
+    <svg class="portadora" viewBox="0 0 4000 56" preserveAspectRatio="none">
+      <path d={onda} />
+    </svg>
+    <span>Comisión de Vinculación · DETRI · EPN</span>
+    <div class="espectro">
+      {Array.from({ length: 22 }, (_, i) => <b style={`--i:${i};--h:${25 + ((i * 37) % 70)}%`}></b>)}
+    </div>
+  </div>

@@ -1,0 +1,21 @@
+node_modules/
+dist/
+.astro/
+.env
+.env.*
+!.env.example
+.dev.vars
+
+# Contienen la firma: no subir (por si docs/ se mueve dentro de web/)
+fondo.b64.txt
+worker-desplegable.js
+fondo-certificado.pdf
+
+# Alternativa descartada (Apps Script): menciona la cuenta de correo, no se publica
+apps-script/
+
+# Archivos de herramientas y registros locales
+.playwright-mcp/
+*.log
+.DS_Store
+Thumbs.db

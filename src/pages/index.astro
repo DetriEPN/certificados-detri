@@ -1,0 +1,128 @@
+---
+import Marco from '../components/Marco.astro';
+import Portada from '../components/Portada.astro';
+import '../styles/global.css';
+
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+// La contraseña se verifica en el Worker de Cloudflare; la página no conoce ni su huella.
+// URL_CLOUDFLARE es solo la dirección pública del Worker.
+---
+
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Certificados DETRI</title>
+    <link rel="icon" href={`${base}detri_logo.png`} />
+  </head>
+  <body data-base={base} data-worker={import.meta.env.URL_CLOUDFLARE ?? ''}>
+    <Marco />
+    <main id="entrada" class="entrada">
+      <form id="form-entrada" class="tarjeta">
+        <img src={`${base}detri_logo.png`} alt="DETRI" width="110" />
+        <h1>Certificados DETRI</h1>
+        <label>Contraseña <input id="clave" type="password" autocomplete="current-password" required /></label>
+        <button>Entrar</button>
+      </form>
+    </main>
+
+    <div id="app" hidden>
+      <Portada logo={`${base}detri_logo.png`} />
+      <header>
+        <strong>Certificados DETRI</strong>
+        <nav>
+          <button data-tab="inicio" class="activa"><span>Inicio</span><svg class="enlace" viewBox="0 0 100 14" preserveAspectRatio="none" aria-hidden="true"><path pathLength="100" d="M0 7 H28 L34 2 L40 12 L46 4 L51 7 H100"/></svg></button>
+          <button data-tab="historial"><span>Historial</span><svg class="enlace" viewBox="0 0 100 14" preserveAspectRatio="none" aria-hidden="true"><path pathLength="100" d="M0 7 H28 L34 2 L40 12 L46 4 L51 7 H100"/></svg></button>
+          <button data-tab="ayuda"><span>Ayuda</span><svg class="enlace" viewBox="0 0 100 14" preserveAspectRatio="none" aria-hidden="true"><path pathLength="100" d="M0 7 H28 L34 2 L40 12 L46 4 L51 7 H100"/></svg></button>
+        </nav>
+      </header>
+
+      <section id="inicio">
+        <div class="contenido">
+          <div class="columnas">
+            <div class="panel-datos">
+              <label class="zona">
+                <span id="nombre-archivo">Subir Excel de la charla (.xlsx)</span>
+                <input id="archivo" type="file" accept=".xlsx" />
+              </label>
+
+              <form id="campos" class="tarjeta">
+                <label>Título <input name="titulo" /></label>
+                <label>Fecha <input name="fecha" type="date" /></label>
+                <label>Duración (horas) <input name="duracion" type="number" min="1" /></label>
+                <p id="resumen">Sube un archivo para ver el resumen.</p>
+                <ul id="errores" class="error"></ul>
+                <button id="enviar" type="button" disabled>Enviar certificados</button>
+              </form>
+
+              <div class="tarjeta">
+                <p id="cupo" class="nota" role="status"></p>
+                <label>Correo para la prueba <input id="correo-prueba" type="email" autocomplete="email" /></label>
+                <button id="prueba" type="button" class="secundario" disabled>Enviarme una prueba</button>
+              </div>
+            </div>
+
+            <div class="tarjeta">
+              <label>Vista previa de <select id="quien" disabled></select></label>
+              <div id="vista" aria-label="Vista previa del certificado" hidden></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="historial" hidden>
+        <div class="contenido tarjeta">
+          <h2>Historial</h2>
+          <p id="estado-historial" class="nota" role="status">Cargando…</p>
+          <table>
+            <thead><tr><th>Charla</th><th>Fecha</th><th>Enviados</th><th></th></tr></thead>
+            <tbody id="filas-historial"></tbody>
+          </table>
+          <dialog id="confirmar">
+            <form method="dialog">
+              <p>Para borrar, escribe el título: <strong id="titulo-borrar"></strong></p>
+              <p id="aviso-borrado" class="error"></p>
+              <input id="titulo-escrito" />
+              <p class="botones">
+                <button type="button" id="exportar-borrado" class="secundario">Descargar lista (Excel)</button>
+                <button value="no" class="secundario">Cancelar</button>
+                <button value="si" id="confirmar-borrado" disabled>Borrar</button>
+              </p>
+            </form>
+          </dialog>
+        </div>
+      </section>
+
+      <section id="ayuda" hidden>
+        <div class="contenido tarjeta">
+          <h2>Ayuda</h2>
+          <p><a href={`${base}modelo_charla.xlsx`} download>Descargar el Excel modelo</a></p>
+          <ol>
+            <li>Llena la hoja <b>Evento</b> y la hoja <b>Participantes</b>.</li>
+            <li>En <b>Asistió</b> escribe SI o NO. Solo los SI reciben certificado.</li>
+            <li>Sube el archivo en Inicio y revisa la vista previa.</li>
+          </ol>
+        </div>
+      </section>
+      <dialog id="pregunta">
+        <form method="dialog">
+          <p class="pregunta-titulo">Confirmar transmisión</p>
+          <p class="pregunta-texto"></p>
+          <p class="botones">
+            <button value="no" class="secundario">Cancelar</button>
+            <button value="si">Continuar</button>
+          </p>
+        </form>
+      </dialog>
+      <dialog id="parecida">
+        <form method="dialog">
+          <p>Ya existe una charla parecida. ¿Es la misma que estás enviando?</p>
+          <ul id="lista-parecidas"></ul>
+          <p class="botones" id="botones-parecida"></p>
+        </form>
+      </dialog>
+    </div>
+
+    <script src="../scripts/app.js"></script>
+  </body>
+</html>

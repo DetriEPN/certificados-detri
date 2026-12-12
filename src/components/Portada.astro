@@ -1,0 +1,37 @@
+---
+// Animación de inicio: un cable UTP (colores T568B) se conecta a un switch.
+const { logo } = Astro.props;
+const hilos = ['#f5a35b', '#f08020', '#8fd18f', '#1f6fe0', '#8db8f5', '#2aa54a', '#c9a27e', '#7a4a24'];
+---
+
+<div id="portada" class="portada" title="Clic para saltar">
+  <svg viewBox="0 -30 600 250" role="img" aria-label="Cable de red conectándose a un switch">
+    <g class="switch">
+      <rect x="360" y="45" width="220" height="130" rx="16" fill="#041c44" />
+      <rect x="360" y="82" width="42" height="56" rx="4" fill="#000a1c" />
+      {[0, 1, 2, 3].map((i) => <rect x={420 + i * 36} y="92" width="26" height="30" rx="3" fill="#000a1c" />)}
+      {[0, 1, 2, 3].map((i) => <circle class="led" style={`--i:${i}`} cx={433 + i * 36} cy="72" r="5" />)}
+      <text x="470" y="156" fill="#fff" font-size="15" font-weight="700" text-anchor="middle">DETRI · 1 Gbps</text>
+    </g>
+    <path d="M545 45 V12" stroke="#041c44" stroke-width="5" />
+    <circle cx="545" cy="12" r="6" fill="#e8332a" />
+    <g class="ondas">
+      {[14, 26, 38].map((r, i) => (
+        <path style={`--i:${i}`} d={`M${545 - r} ${12 + r * 0.6} A${r * 1.17} ${r * 1.17} 0 0 1 ${545 - r} ${12 - r * 0.6} M${545 + r} ${12 - r * 0.6} A${r * 1.17} ${r * 1.17} 0 0 1 ${545 + r} ${12 + r * 0.6}`} />
+      ))}
+    </g>
+    <g class="cable">
+      <rect x="-300" y="94" width="520" height="32" rx="10" fill="#1d4f91" />
+      {hilos.map((c, i) => <path d={`M215 ${96 + i * 4} H300`} stroke={c} stroke-width="3.4" />)}
+      <rect x="296" y="88" width="62" height="44" rx="5" fill="#dfe8f5" stroke="#041c44" stroke-width="2" />
+      {hilos.map((c, i) => <path d={`M332 ${94 + i * 4.6} H354`} stroke={c} stroke-width="2.4" />)}
+      <rect x="306" y="80" width="26" height="9" rx="2" fill="#dfe8f5" stroke="#041c44" stroke-width="2" />
+    </g>
+    <g class="datos">
+      {[0, 1, 2].map((i) => <circle style={`--i:${i}`} cx="0" cy="110" r="6" />)}
+    </g>
+  </svg>
+  <img src={logo} alt="" />
+  <p class="portada-titulo">Certificados DETRI</p>
+  <p>Departamento de Electrónica, Telecomunicaciones y Redes de Información</p>
+</div>
