@@ -447,7 +447,7 @@ async function cargarHistorial() {
     const acciones = document.createElement('td');
     const grupo = Object.assign(document.createElement('div'), { className: 'acciones' });
     grupo.append(boton('Gestionar', '', abrirGestion, c.id));
-    if (pend > 0 && finalizada(c)) grupo.append(boton('Enviar pendientes', 'secundario', enviarDeCharla, c.id));
+    if (pend > 0 && finalizada(c)) { const b = boton('Pendientes', 'secundario', enviarDeCharla, c.id); b.title = 'Enviar los certificados pendientes'; grupo.append(b); }
     if (c.token) grupo.append(boton('Enlace', 'secundario', copiarEnlace, c.id), boton('QR', 'secundario', bajarQr, c.id));
     grupo.append(boton('Excel', 'secundario', exportarExcel, c.id));
     if (completo) grupo.append(boton(c.respaldoEn ? 'Respaldo ✓' : 'Respaldo', 'secundario', respaldar, c.id));

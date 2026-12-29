@@ -198,14 +198,22 @@ textarea { resize: vertical; }
 .consentimiento input { width: auto; margin-top: .2rem; }
 .registro button[type="submit"] { width: 100%; }
 #lienzo-afiche { display: block; width: auto; height: auto; max-width: 100%; max-height: max(320px, 100vh - 300px); margin: 0 auto; border: 1px solid #c5cfdb; border-radius: 6px; background: #fff; }
-.botones.izq { justify-content: flex-start; flex-wrap: wrap; }
+.botones.izq { justify-content: stretch; flex-wrap: wrap; }
 .tabla-scroll { overflow-x: auto; }
-.acciones { display: flex; flex-wrap: wrap; gap: .35rem; }
-.acciones button, #gestion .botones button { padding: .35rem .85rem; font-size: .85rem; }
+.acciones { display: flex; flex-wrap: wrap; gap: .4rem; width: 17.6rem; margin-left: auto; }
+.acciones button, #gestion .botones button { padding: .4rem .5rem; font-size: .82rem; white-space: nowrap; text-align: center; }
+.acciones button { flex: 1 1 5.2rem; }
+#historial th:nth-child(n+4):nth-child(-n+6), #historial td:nth-child(n+4):nth-child(-n+6) { text-align: center; }
+#historial td { vertical-align: middle; }
+#gestion th:nth-child(1), #gestion td:nth-child(1), #gestion th:nth-child(5), #gestion td:nth-child(5) { text-align: center; }
+.botones button { flex: 1 1 0; }
+.botones.izq { gap: .6rem; }
+#crear-charla, #enviar, #prueba { width: 100%; }
 .alerta { background: #fff4dc; border-left: 5px solid #ffb020; color: #5b3d00; padding: .6rem .9rem; border-radius: 6px; }
 .chico { display: block; color: #667; font-weight: 400; font-size: .8rem; }
 #gestion { width: min(1050px, 96vw); max-width: 96vw; max-height: 92vh; }
 #gestion td { vertical-align: top; font-size: .88rem; }
 #gestion td.interes { max-width: 260px; }
 #gestion input[type="checkbox"] { width: 1.2rem; height: 1.2rem; margin: 0; }
-#gestion .botones { flex-wrap: wrap; margin-top: 1rem; }
+#gestion .botones { display: grid; grid-template-columns: repeat(5, 1fr); gap: .6rem; margin-top: 1rem; }
+@media (max-width: 760px) { #gestion .botones { grid-template-columns: repeat(2, 1fr); } .acciones { width: 13.6rem; } }
