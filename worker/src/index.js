@@ -6,6 +6,9 @@
 //   GET  /charla/:id         -> detalle de una charla y sus participantes
 //   DELETE /charla/:id       -> borra la charla y las personas que no queden en otra
 //   GET  /cupo               -> correos enviados en las últimas 24 h y el límite
+//   POST /charla/crear       -> crea una charla con hora de inicio y enlace de registro (token)
+//   GET/POST /registro/:token-> PÚBLICO: datos de la charla y registro de un participante (hasta la hora de inicio)
+//   POST /charla/:id/asistencia | /participante | /respaldo -> asistencia, alta manual y marca de respaldo
 //   POST /enviar             -> envía UN correo con PDF por SMTP de Gmail y anota el resultado en D1
 //
 // Un correo por petición mantiene cada invocación dentro del límite de 10 ms de CPU;
@@ -45,6 +48,11 @@ export default {
 
     if (ruta === '/login' && req.method === 'POST') return login(req, env, cors);
 
+    // Rutas públicas: solo con el token de una charla; no dan acceso a nada más.
+    const pub = /^\/registro\/([A-Za-z0-9_-]{16,64})$/.exec(ruta);
+    if (pub && req.method === 'GET') return infoRegistro(pub[1], env, cors);
+    if (pub && req.method === 'POST') return registrar(pub[1], req, env, cors);
+
     if (!(await sesionValida(req, env))) return json({ ok: false, error: 'no_autorizado' }, 401, cors);
 
     if (ruta === '/fondo' && req.method === 'GET') {
@@ -53,11 +61,19 @@ export default {
     }
 
     if (ruta === '/charla' && req.method === 'POST') return guardarCharla(req, env, cors);
+    if (ruta === '/charla/crear' && req.method === 'POST') return crearCharla(req, env, cors);
+    const ma = /^\/charla\/(\d+)\/(asistencia|participante|respaldo)$/.exec(ruta);
+    if (ma && req.method === 'POST') {
+      const id = Number(ma[1]);
+      if (ma[2] === 'asistencia') return guardarAsistencia(id, req, env, cors);
+      if (ma[2] === 'participante') return agregarParticipante(id, req, env, cors);
+      return marcarRespaldo(id, env, cors);
+    }
     if (ruta === '/cupo' && req.method === 'GET') return json({ ok: true, ...(await cupo(env)) }, 200, cors);
     if (ruta === '/charlas' && req.method === 'GET') return listarCharlas(env, cors);
     const m = /^\/charla\/(\d+)$/.exec(ruta);
     if (m && req.method === 'GET') return detalleCharla(Number(m[1]), env, cors);
-    if (m && req.method === 'DELETE') return borrarCharla(Number(m[1]), env, cors);
+    if (m && req.method === 'DELETE') return borrarCharla(Number(m[1]), env, cors, new URL(req.url).searchParams.get('forzar') === '1');
 
     if (ruta === '/enviar' && req.method === 'POST') {
       let d;
@@ -71,15 +87,20 @@ export default {
       }
       if (!Number.isInteger(d.charlaId)) return json({ ok: false, error: 'datos_invalidos' }, 400, cors);
       const fila = await env.DB.prepare(
-        `SELECT i.estado_envio FROM inscripciones i JOIN personas p ON p.id = i.persona_id
+        `SELECT i.estado_envio, i.asistio FROM inscripciones i JOIN personas p ON p.id = i.persona_id
          WHERE i.charla_id = ? AND p.correo = ?`).bind(d.charlaId, d.para).first();
       if (!fila) return json({ ok: false, error: 'inscripcion_no_encontrada' }, 404, cors);
+      if (!fila.asistio) return json({ ok: false, error: 'no_asistio' }, 403, cors); // solo reciben certificado los que asistieron
       if (fila.estado_envio === 'enviado') return json({ ok: true, yaEnviado: true }, 200, cors); // evita duplicados
       const c = await cupo(env);
       if (c.usados >= c.limite) return json({ ok: false, error: 'cupo_agotado', ...c }, 429, cors);
       try {
         await enviarSmtp(env, d);
         await anotar(env, d, 'enviado', null);
+        // La fecha de emisión se fija en el primer envío: así los reenvíos y el respaldo salen idénticos.
+        if (/^\d{2}\/\d{2}\/\d{4}$/.test(d.emision || '')) {
+          await env.DB.prepare('UPDATE charlas SET fecha_emision = COALESCE(fecha_emision, ?) WHERE id = ?').bind(d.emision, d.charlaId).run();
+        }
         return json({ ok: true }, 200, cors);
       } catch (e) {
         const msg = String(e.message || e).slice(0, 300);
@@ -161,12 +182,14 @@ async function guardarCharla(req, env, cors) {
   const { results } = await env.DB.prepare(
     `SELECT p.correo FROM inscripciones i JOIN personas p ON p.id = i.persona_id
      WHERE i.charla_id = ? AND i.estado_envio = 'enviado'`).bind(id).all();
-  return json({ ok: true, charlaId: id, enviados: results.map((r) => r.correo) }, 200, cors);
+  const { fecha_emision: emision } = await env.DB.prepare('SELECT fecha_emision FROM charlas WHERE id = ?').bind(id).first();
+  return json({ ok: true, charlaId: id, emision, enviados: results.map((r) => r.correo) }, 200, cors);
 }
 
 async function listarCharlas(env, cors) {
   const { results } = await env.DB.prepare(
-    `SELECT c.id, c.titulo, c.fecha, c.duracion_horas AS duracion,
+    `SELECT c.id, c.titulo, c.fecha, c.duracion_horas AS duracion, c.hora_inicio AS hora, c.inicio_utc AS inicioUtc,
+            c.lugar, c.ponente, c.token_registro AS token, c.respaldo_en AS respaldoEn,
             COUNT(i.persona_id) AS total,
             COALESCE(SUM(i.asistio), 0) AS asistentes,
             COALESCE(SUM(i.asistio = 1 AND i.estado_envio = 'enviado'), 0) AS enviados,
@@ -177,18 +200,23 @@ async function listarCharlas(env, cors) {
 }
 
 async function detalleCharla(id, env, cors) {
-  const charla = await env.DB.prepare('SELECT id, titulo, fecha, duracion_horas AS duracion FROM charlas WHERE id = ?').bind(id).first();
+  const charla = await env.DB.prepare(
+    `SELECT id, titulo, fecha, duracion_horas AS duracion, hora_inicio AS hora, inicio_utc AS inicioUtc, lugar, ponente,
+            token_registro AS token, fecha_emision AS emision, respaldo_en AS respaldoEn FROM charlas WHERE id = ?`).bind(id).first();
   if (!charla) return json({ ok: false, error: 'charla_no_encontrada' }, 404, cors);
   const { results } = await env.DB.prepare(
-    `SELECT p.correo, p.nombres, p.apellidos, i.asistio, i.estado_envio AS estado, i.enviado_en AS enviadoEn, i.ultimo_error AS error
+    `SELECT p.correo, p.nombres, p.apellidos, i.asistio, i.estado_envio AS estado, i.enviado_en AS enviadoEn, i.ultimo_error AS error,
+            i.entidad, i.semestre, i.interes, i.origen, i.registrado_en AS registradoEn
      FROM inscripciones i JOIN personas p ON p.id = i.persona_id
      WHERE i.charla_id = ? ORDER BY p.apellidos, p.nombres`).bind(id).all();
   return json({ ok: true, charla, participantes: results }, 200, cors);
 }
 
-async function borrarCharla(id, env, cors) {
-  const existe = await env.DB.prepare('SELECT id FROM charlas WHERE id = ?').bind(id).first();
+// Sin respaldo descargado el borrado se rechaza, salvo que se pida expresamente (?forzar=1).
+async function borrarCharla(id, env, cors, forzar) {
+  const existe = await env.DB.prepare('SELECT id, respaldo_en FROM charlas WHERE id = ?').bind(id).first();
   if (!existe) return json({ ok: false, error: 'charla_no_encontrada' }, 404, cors);
+  if (!existe.respaldo_en && !forzar) return json({ ok: false, error: 'sin_respaldo' }, 409, cors);
   await env.DB.batch([
     env.DB.prepare('DELETE FROM inscripciones WHERE charla_id = ?').bind(id),
     env.DB.prepare('DELETE FROM charlas WHERE id = ?').bind(id),
@@ -203,6 +231,154 @@ async function cupo(env) {
     `SELECT COUNT(*) AS n FROM inscripciones WHERE estado_envio = 'enviado' AND enviado_en >= datetime('now', '-1 day')`).first();
   const limite = Number(env.CUPO_DIARIO) > 0 ? Number(env.CUPO_DIARIO) : 500;
   return { usados: n, limite };
+}
+
+const ZONA = '-05:00'; // Ecuador continental: UTC-5 todo el año, sin horario de verano
+const inicioUtc = (fecha, hora) => {
+  const t = Date.parse(`${fecha}T${hora}:00${ZONA}`);
+  return Number.isNaN(t) ? null : new Date(t).toISOString();
+};
+const recortar = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+
+async function crearCharla(req, env, cors) {
+  let d;
+  try { d = await req.json(); } catch { return json({ ok: false, error: 'json' }, 400, cors); }
+  const titulo = recortar(d.titulo, 300);
+  const fecha = String(d.fecha || '');
+  const hora = String(d.hora || '');
+  const horas = Number(d.duracion);
+  if (!titulo || !/^\d{4}-\d{2}-\d{2}$/.test(fecha) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(hora) || !Number.isInteger(horas) || horas < 1 || horas > 24) {
+    return json({ ok: false, error: 'charla_invalida' }, 400, cors);
+  }
+  const inicio = inicioUtc(fecha, hora);
+  if (!inicio) return json({ ok: false, error: 'charla_invalida' }, 400, cors);
+  if (await env.DB.prepare('SELECT id FROM charlas WHERE titulo = ? AND fecha = ?').bind(titulo, fecha).first()) {
+    return json({ ok: false, error: 'charla_existente' }, 409, cors);
+  }
+  if (!d.esNueva) {
+    const { results } = await env.DB.prepare(
+      `SELECT id, titulo, fecha FROM charlas WHERE fecha = ? OR lower(titulo) = lower(?) ORDER BY fecha DESC LIMIT 3`).bind(fecha, titulo).all();
+    if (results.length) return json({ ok: false, error: 'charla_parecida', parecidas: results }, 409, cors);
+  }
+  const token = b64url(crypto.getRandomValues(new Uint8Array(18))); // 144 bits: imposible de adivinar
+  const { id } = await env.DB.prepare(
+    `INSERT INTO charlas (titulo, fecha, duracion_horas, hora_inicio, inicio_utc, lugar, ponente, token_registro)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`)
+    .bind(titulo, fecha, horas, hora, inicio, recortar(d.lugar, 200), recortar(d.ponente, 200), token).first();
+  return json({ ok: true, charlaId: id, token, inicioUtc: inicio }, 200, cors);
+}
+
+/* ---------- Registro público ---------- */
+const SEMESTRES = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'Egresado/a', 'Posgrado', 'Otro'];
+const REG_MAX = 20;                  // registros por IP
+const REG_VENTANA_MS = 10 * 60 * 1000;
+const registros = new Map();         // limitador en memoria, como el de la contraseña
+
+async function infoRegistro(token, env, cors) {
+  const c = await env.DB.prepare('SELECT titulo, fecha, hora_inicio, lugar, ponente, inicio_utc FROM charlas WHERE token_registro = ?').bind(token).first();
+  if (!c) return json({ ok: false, error: 'enlace_invalido' }, 404, cors);
+  return json({
+    ok: true,
+    charla: { titulo: c.titulo, fecha: c.fecha, hora: c.hora_inicio, lugar: c.lugar, ponente: c.ponente },
+    abierto: Date.now() < Date.parse(c.inicio_utc),
+  }, 200, cors);
+}
+
+async function registrar(token, req, env, cors) {
+  const ip = req.headers.get('CF-Connecting-IP') || 'desconocida';
+  const ahora = Date.now();
+  if (registros.size > 2000) for (const [k, v] of registros) if (ahora - v.desde > REG_VENTANA_MS) registros.delete(k);
+  const r = registros.get(ip);
+  const reg = r && ahora - r.desde < REG_VENTANA_MS ? r : { desde: ahora, n: 0 };
+  if (reg.n >= REG_MAX) return json({ ok: false, error: 'demasiados_intentos' }, 429, cors);
+  registros.set(ip, { desde: reg.desde, n: reg.n + 1 });
+
+  let d;
+  try { d = await req.json(); } catch { return json({ ok: false, error: 'json' }, 400, cors); }
+  if (d.web) return json({ ok: true }, 200, cors); // campo trampa: un humano no lo ve ni lo llena
+
+  const c = await env.DB.prepare('SELECT id, inicio_utc FROM charlas WHERE token_registro = ?').bind(token).first();
+  if (!c) return json({ ok: false, error: 'enlace_invalido' }, 404, cors);
+  // El cierre lo decide el servidor: no se confía en lo que muestre la página.
+  if (!(ahora < Date.parse(c.inicio_utc))) return json({ ok: false, error: 'registro_cerrado' }, 403, cors);
+
+  const nombre1 = recortar(d.nombre1, 60), nombre2 = recortar(d.nombre2, 60);
+  const apellido1 = recortar(d.apellido1, 60), apellido2 = recortar(d.apellido2, 60);
+  const correo = recortar(d.correo, 150).toLowerCase();
+  const entidad = recortar(d.entidad, 120), interes = recortar(d.interes, 500);
+  const semestre = String(d.semestre || '');
+  if (d.consentimiento !== true) return json({ ok: false, error: 'falta_consentimiento' }, 400, cors);
+  if (!nombre1 || !apellido1 || !CORREO.test(correo) || !entidad || !SEMESTRES.includes(semestre) || !interes) {
+    return json({ ok: false, error: 'datos_invalidos' }, 400, cors);
+  }
+  const { n } = await env.DB.prepare('SELECT COUNT(*) AS n FROM inscripciones WHERE charla_id = ?').bind(c.id).first();
+  if (n >= MAX_PARTICIPANTES) return json({ ok: false, error: 'registro_lleno' }, 409, cors);
+
+  await env.DB.batch([
+    // Si la persona ya existe NO se tocan sus nombres: así nadie puede cambiar el nombre de otro certificado.
+    env.DB.prepare('INSERT INTO personas (correo, nombres, apellidos) VALUES (?, ?, ?) ON CONFLICT (correo) DO NOTHING')
+      .bind(correo, [nombre1, nombre2].filter(Boolean).join(' '), [apellido1, apellido2].filter(Boolean).join(' ')),
+    // Registrarse otra vez actualiza los datos del formulario, pero nunca la asistencia ni el estado del envío.
+    env.DB.prepare(`INSERT INTO inscripciones (charla_id, persona_id, asistio, origen, entidad, semestre, interes, registrado_en)
+        SELECT ?, id, 0, 'registro', ?, ?, ?, datetime('now') FROM personas WHERE correo = ?
+        ON CONFLICT (charla_id, persona_id) DO UPDATE SET entidad = excluded.entidad, semestre = excluded.semestre,
+          interes = excluded.interes, registrado_en = excluded.registrado_en`)
+      .bind(c.id, entidad, semestre, interes, correo),
+  ]);
+  return json({ ok: true }, 200, cors);
+}
+
+/* ---------- Asistencia (solo administrador, una vez finalizada la charla) ---------- */
+async function charlaFinalizada(id, env) {
+  const c = await env.DB.prepare('SELECT inicio_utc, duracion_horas FROM charlas WHERE id = ?').bind(id).first();
+  if (!c) return { error: 'charla_no_encontrada', status: 404 };
+  if (c.inicio_utc && Date.now() < Date.parse(c.inicio_utc) + c.duracion_horas * 3600000) {
+    return { error: 'charla_no_finalizada', status: 409 };
+  }
+  return {};
+}
+
+async function guardarAsistencia(id, req, env, cors) {
+  const f = await charlaFinalizada(id, env);
+  if (f.error) return json({ ok: false, error: f.error }, f.status, cors);
+  let d;
+  try { d = await req.json(); } catch { return json({ ok: false, error: 'json' }, 400, cors); }
+  const cambios = Array.isArray(d.cambios) ? d.cambios.slice(0, MAX_PARTICIPANTES) : [];
+  const sentencias = cambios.map((x) => env.DB.prepare(
+    `UPDATE inscripciones SET asistio = ? WHERE charla_id = ? AND estado_envio != 'enviado'
+       AND persona_id = (SELECT id FROM personas WHERE correo = ?)`)
+    .bind(x.asistio ? 1 : 0, id, String(x.correo || '').toLowerCase()));
+  for (let i = 0; i < sentencias.length; i += 80) await env.DB.batch(sentencias.slice(i, i + 80));
+  return json({ ok: true, actualizados: sentencias.length }, 200, cors);
+}
+
+// Para quien asistió pero no se registró: alta manual del administrador.
+async function agregarParticipante(id, req, env, cors) {
+  const f = await charlaFinalizada(id, env);
+  if (f.error) return json({ ok: false, error: f.error }, f.status, cors);
+  let d;
+  try { d = await req.json(); } catch { return json({ ok: false, error: 'json' }, 400, cors); }
+  const correo = recortar(d.correo, 150).toLowerCase();
+  const nombres = recortar(d.nombres, 120), apellidos = recortar(d.apellidos, 120);
+  if (!nombres || !apellidos || !CORREO.test(correo)) return json({ ok: false, error: 'datos_invalidos' }, 400, cors);
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO personas (correo, nombres, apellidos) VALUES (?, ?, ?)
+      ON CONFLICT (correo) DO UPDATE SET nombres = excluded.nombres, apellidos = excluded.apellidos`).bind(correo, nombres, apellidos),
+    env.DB.prepare(`INSERT INTO inscripciones (charla_id, persona_id, asistio, origen, entidad, semestre)
+        SELECT ?, id, 1, 'manual', ?, ? FROM personas WHERE correo = ?
+        ON CONFLICT (charla_id, persona_id) DO UPDATE SET asistio = 1`)
+      .bind(id, recortar(d.entidad, 120), recortar(d.semestre, 20), correo),
+  ]);
+  return json({ ok: true }, 200, cors);
+}
+
+async function marcarRespaldo(id, env, cors) {
+  const { n, pendientes } = await env.DB.prepare(
+    `SELECT COUNT(*) AS n, COALESCE(SUM(estado_envio != 'enviado'), 0) AS pendientes
+     FROM inscripciones WHERE charla_id = ? AND asistio = 1`).bind(id).first();
+  if (!n || pendientes) return json({ ok: false, error: 'envios_pendientes' }, 409, cors);
+  await env.DB.prepare(`UPDATE charlas SET respaldo_en = datetime('now') WHERE id = ?`).bind(id).run();
+  return json({ ok: true }, 200, cors);
 }
 
 function json(obj, status, headers) {

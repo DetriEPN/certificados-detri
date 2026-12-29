@@ -19,6 +19,7 @@ function asegurarContenedor() {
   if (contenedor) return contenedor;
   contenedor = Object.assign(document.createElement('div'), { className: 'avisos' });
   contenedor.setAttribute('aria-live', 'polite');
+  contenedor.setAttribute('popover', 'manual'); // capa superior: se ve también sobre los cuadros de diálogo
   document.body.append(contenedor);
   return contenedor;
 }
@@ -62,6 +63,14 @@ export function avisar(texto, tipo = 'info', { titulo, clave, progreso, ms } = {
     a.el.querySelector('.aviso-cerrar').addEventListener('click', () => cerrarAviso(clave));
     activos.set(clave, a);
     asegurarContenedor().append(a.el);
+    // Solo al crear un aviso: si hay un diálogo abierto se vuelve a abrir el contenedor para quedar encima.
+    // (Hacerlo en cada actualización de progreso reiniciaría las animaciones.)
+    try {
+      if (!contenedor.matches(':popover-open') || document.querySelector('dialog[open]')) {
+        try { contenedor.hidePopover(); } catch { /* ya estaba cerrado */ }
+        contenedor.showPopover();
+      }
+    } catch { /* navegador sin popover */ }
   }
   const { el } = a;
   el.className = `aviso aviso-${tipo}`;

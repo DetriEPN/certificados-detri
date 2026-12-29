@@ -5,10 +5,13 @@ import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { leerExcel } from './excel.js';
 import { crearCertificado } from './certificado.js';
 import { avisar, cerrarAviso, confirmarRed } from './avisos.js';
+import { dibujarAfiche, cargarImagen, qrComoPng } from './afiche.js';
+import { construirRespaldo, excelDe, descargar, nombreSeguro } from './respaldo.js';
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 const $ = (s) => document.querySelector(s);
-const { base } = document.body.dataset;
+const { base, site } = document.body.dataset;
+const urlRegistro = (t) => `${site || location.origin}${base}registro/?t=${t}`; // siempre la dirección publicada, no localhost
 const urlEnvio = (document.body.dataset.worker ?? '').replace(/\/+$/, '');
 let token = ''; // sesión firmada por el Worker; solo vive en memoria
 
@@ -42,6 +45,8 @@ $('#form-entrada').addEventListener('submit', async (e) => {
   $('#app').hidden = false;
   $('#portada').classList.add('animar');
   mostrarCupo(true);
+  revisarRetencion();
+  pintarAfiche();
 });
 
 $('#portada').addEventListener('click', (e) => (e.currentTarget.hidden = true));
@@ -58,7 +63,9 @@ document.querySelectorAll('nav button').forEach((boton) =>
   })
 );
 
-/* Inicio */
+const hoy = () => new Date().toLocaleDateString('es-EC', { day: '2-digit', month: '2-digit', year: 'numeric' });
+
+/* Desde Excel */
 let datos = null;
 let recursos = null;
 let turno = 0;
@@ -177,7 +184,7 @@ async function enviarUno(p, ev, recursosPdf, charlaId, extra = {}) {
   const bytes = await crearCertificado({
     fondo, regular, negrita, evento: ev,
     nombre: `${p.nombres} ${p.apellidos}`,
-    emision: new Date().toLocaleDateString('es-EC', { day: '2-digit', month: '2-digit', year: 'numeric' }),
+    emision: ev.emision ?? hoy(),
   });
   let ultimo;
   for (let intento = 1; intento <= 3; intento++) {
@@ -187,6 +194,7 @@ async function enviarUno(p, ev, recursosPdf, charlaId, extra = {}) {
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
           charlaId,
+          emision: ev.emision ?? hoy(),
           ...extra,
           para: p.correo,
           asunto: `${extra.prueba ? '[PRUEBA] ' : ''}Certificado: ${ev.titulo}`,
@@ -310,6 +318,7 @@ $('#enviar').addEventListener('click', async () => {
     }
     if (!gj.ok) throw new Error(`No se pudo guardar la charla (${gj.error})`);
     charlaId = gj.charlaId;
+    ev.emision = gj.emision ?? hoy(); // se fija en el primer envío
     gj.enviados.forEach((c) => enviados.add(c));
     pendientes = lista.filter((q) => !enviados.has(q.correo.toLowerCase()));
     if (!pendientes.length) {
@@ -330,6 +339,7 @@ $('#enviar').addEventListener('click', async () => {
     fallidos.push(...(await enviarCola(pendientes, ev, charlaId, (t, f) => avisar(t, 'info', { titulo: 'Transmitiendo certificados', clave: 'envio', progreso: f }))));
     if (fallidos.length) avisar(`Enviados ${pendientes.length - fallidos.length} de ${pendientes.length}. Fallaron: ${fallidos.join('; ')}. Pulsa Enviar de nuevo para reintentar solo esos.`, 'error', { titulo: 'Paquetes perdidos', clave: 'envio' });
     else avisar(`Listo: ${enviados.size} de ${lista.length} certificados enviados.`, 'ok', { titulo: 'Transmisión completa', clave: 'envio' });
+    if (!fallidos.length && lista.every((q) => enviados.has(q.correo.toLowerCase()))) await respaldar(charlaId);
   } catch (e) {
     const cupoAgotado = e.message.startsWith('Cupo');
     avisar(e.message.startsWith('Cancelado') ? e.message : `Envío detenido: ${e.message}`,
@@ -365,17 +375,51 @@ $('#prueba').addEventListener('click', async () => {
   }
 });
 
-/* Historial: datos reales de D1 */
-const api = async (ruta, opciones = {}) => {
-  const r = await fetch(`${urlEnvio}${ruta}`, { ...opciones, headers: { Authorization: `Bearer ${token}` } });
+/* ---------- Charlas recientes, asistencia y respaldo ---------- */
+const LIMITE_CHARLAS = 5;   // se avisa al llegar a este número
+const DIAS_AVISO = 90;      // y cuando una charla lleva más de 90 días guardada
+
+const api = async (ruta, { json, ...opciones } = {}) => {
+  const r = await fetch(`${urlEnvio}${ruta}`, {
+    ...opciones,
+    headers: { Authorization: `Bearer ${token}`, ...(json ? { 'Content-Type': 'application/json' } : {}) },
+    body: json ? JSON.stringify(json) : undefined,
+  });
   if (r.status === 401) throw new Error('Sesión vencida. Recarga la página y entra de nuevo.');
   return r.json();
 };
 const fecha = (iso) => iso.split('-').reverse().join('/');
 const celda = (t) => Object.assign(document.createElement('td'), { textContent: t });
 const boton = (t, clase, accion, id) =>
-  Object.assign(document.createElement('button'), { textContent: t, className: clase, onclick: () => accion(id) });
+  Object.assign(document.createElement('button'), { type: 'button', textContent: t, className: clase, onclick: () => accion(id) });
 let charlas = [];
+
+const evDe = (c) => ({ titulo: c.titulo, fecha: c.fecha, duracion: String(c.duracion), emision: c.emision ?? hoy() });
+const finDe = (c) => (c.inicioUtc ? Date.parse(c.inicioUtc) + c.duracion * 3600000 : 0);
+const finalizada = (c) => Date.now() >= finDe(c);
+const hhmm = (ms) => new Date(ms).toLocaleTimeString('es-EC', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Guayaquil' });
+const estadoRegistro = (c) => (!c.inicioUtc ? 'Desde Excel' : Date.now() < Date.parse(c.inicioUtc) ? `Abierto hasta ${c.hora}` : 'Cerrado');
+const diasDesde = (iso) => (Date.now() - Date.parse(`${iso}T12:00:00-05:00`)) / 864e5;
+const errorDe = (e) => (e.message.startsWith('Cupo') ? 'Ancho de banda agotado' : e.message.startsWith('Sesión') ? 'Sesión expirada (TTL agotado)' : 'Enlace interrumpido');
+
+function alertaRetencion(emitir = false) {
+  const n = charlas.length;
+  const viejas = charlas.filter((c) => diasDesde(c.fecha) > DIAS_AVISO).length;
+  let msg = '';
+  if (n >= LIMITE_CHARLAS) msg = `Hay ${n} charlas guardadas (el límite recomendado es ${LIMITE_CHARLAS}). Descarga el respaldo de las charlas ya realizadas y bórralas para no acumular datos personales.`;
+  else if (viejas) msg = `${viejas} charla(s) llevan más de ${DIAS_AVISO} días guardadas. Descarga su respaldo y bórralas.`;
+  const el = $('#alerta-retencion');
+  el.textContent = msg;
+  el.hidden = !msg;
+  if (msg && emitir) avisar(msg, 'aviso', { titulo: 'Almacenamiento casi lleno', clave: 'retencion', ms: 14000 });
+}
+
+async function revisarRetencion() {
+  try {
+    const j = await api('/charlas');
+    if (j.ok) { charlas = j.charlas; alertaRetencion(true); }
+  } catch { /* el aviso es opcional */ }
+}
 
 async function cargarHistorial() {
   const estado = $('#estado-historial');
@@ -385,95 +429,370 @@ async function cargarHistorial() {
     charlas = j.charlas;
   } catch (e) {
     estado.textContent = '';
-    return avisar(`No se pudo cargar el historial: ${e.message}`, 'error', { titulo: 'Sin respuesta de la base de datos', clave: 'historial' });
+    return avisar(`No se pudo cargar las charlas: ${e.message}`, 'error', { titulo: 'Sin respuesta de la base de datos', clave: 'historial' });
   }
   cerrarAviso('historial');
-  estado.textContent = charlas.length ? '' : 'Todavía no hay charlas guardadas.';
+  alertaRetencion();
+  estado.textContent = charlas.length ? '' : 'Todavía no hay charlas guardadas. Crea una en la pestaña Crear.';
   $('#filas-historial').replaceChildren(...charlas.map((c) => {
     const tr = document.createElement('tr');
     const pend = c.asistentes - c.enviados;
+    const completo = c.asistentes > 0 && pend === 0;
+    const titulo = document.createElement('td');
+    titulo.append(c.titulo);
+    if (c.lugar) titulo.append(Object.assign(document.createElement('small'), { className: 'chico', textContent: c.lugar }));
     const acciones = document.createElement('td');
-    if (pend > 0) acciones.append(boton('Reenviar pendientes', 'secundario', reenviarPendientes, c.id), ' ');
-    acciones.append(boton('Excel', 'secundario', exportarExcel, c.id), ' ', boton('Borrar', 'borrar', pedirBorrado, c.id));
+    const grupo = Object.assign(document.createElement('div'), { className: 'acciones' });
+    grupo.append(boton('Gestionar', '', abrirGestion, c.id));
+    if (pend > 0 && finalizada(c)) grupo.append(boton('Enviar pendientes', 'secundario', enviarDeCharla, c.id));
+    if (c.token) grupo.append(boton('Enlace', 'secundario', copiarEnlace, c.id), boton('QR', 'secundario', bajarQr, c.id));
+    grupo.append(boton('Excel', 'secundario', exportarExcel, c.id));
+    if (completo) grupo.append(boton(c.respaldoEn ? 'Respaldo ✓' : 'Respaldo', 'secundario', respaldar, c.id));
+    grupo.append(boton('Borrar', 'borrar', pedirBorrado, c.id));
+    acciones.append(grupo);
+    const antiguo = diasDesde(c.fecha) > DIAS_AVISO ? ' · +90 días' : '';
     tr.append(
-      celda(c.titulo), celda(fecha(c.fecha)),
-      celda(`${c.enviados} / ${c.asistentes}${c.errores ? ` (${c.errores} con error)` : ''}`),
-      acciones,
+      titulo, celda(`${fecha(c.fecha)}${c.hora ? ` ${c.hora}` : ''}${antiguo}`), celda(estadoRegistro(c)), celda(c.total),
+      celda(c.asistentes), celda(`${c.enviados} / ${c.asistentes}${c.errores ? ` (${c.errores} con error)` : ''}`), acciones,
     );
     return tr;
   }));
 }
 document.querySelector('nav button[data-tab="historial"]').addEventListener('click', () => cargarHistorial());
 
-async function reenviarPendientes(id) {
+async function copiarEnlace(id) {
+  const c = charlas.find((x) => x.id === id);
+  try {
+    await navigator.clipboard.writeText(urlRegistro(c.token));
+    avisar(`Enlace de registro de «${c.titulo}» copiado.`, 'ok', { titulo: 'Enlace copiado', clave: 'enlace', ms: 4000 });
+  } catch {
+    avisar(urlRegistro(c.token), 'aviso', { titulo: 'Copia este enlace a mano', clave: 'enlace' });
+  }
+}
+
+async function bajarQr(id) {
+  const c = charlas.find((x) => x.id === id);
+  descargarUrl(await qrComoPng(urlRegistro(c.token)), `QR ${nombreSeguro(c.titulo)}.png`);
+}
+function descargarUrl(href, nombre) {
+  const a = Object.assign(document.createElement('a'), { href, download: nombre });
+  document.body.append(a);
+  a.click();
+  a.remove();
+}
+
+/* ----- Envío desde una charla guardada ----- */
+async function limitarPorCupo(pendientes) {
+  await mostrarCupo();
+  if (!cupoActual) return pendientes;
+  const libres = Math.max(cupoActual.limite - cupoActual.usados, 0);
+  if (!libres) throw new Error(`Cupo diario agotado (${cupoActual.usados} de ${cupoActual.limite}). Intenta más tarde.`);
+  if (pendientes.length <= libres) return pendientes;
+  if (!(await confirmarRed(`Hay ${pendientes.length} certificados pendientes y solo quedan ${libres} de cupo.\n\nSe enviarán ${libres} ahora y el resto quedará pendiente.`, { titulo: 'Ancho de banda limitado' }))) {
+    throw new Error('Cancelado. No se envió nada.');
+  }
+  return pendientes.slice(0, libres);
+}
+
+// Envía el certificado a quienes asistieron y aún no lo reciben. Si con esto todos quedan enviados, descarga el respaldo.
+async function enviarDeCharla(id) {
   if (enviando) return;
   enviando = true;
+  let completo = false;
   try {
     const j = await api(`/charla/${id}`);
     if (!j.ok) throw new Error(j.error);
-    const ev = { titulo: j.charla.titulo, fecha: j.charla.fecha, duracion: String(j.charla.duracion) };
-    const lista = j.participantes.filter((p) => p.asistio && p.estado !== 'enviado')
+    const ev = evDe(j.charla);
+    const todos = j.participantes.filter((p) => p.asistio && p.estado !== 'enviado')
       .map((p) => ({ correo: p.correo, nombres: p.nombres, apellidos: p.apellidos }));
-    if (!lista.length) avisar('No hay envíos pendientes en esta charla.', 'ok', { titulo: 'Sin tráfico pendiente', clave: 'reenvio' });
+    if (!todos.length) avisar('No hay envíos pendientes en esta charla.', 'ok', { titulo: 'Sin tráfico pendiente', clave: 'reenvio' });
     else {
-      const fallidos = await enviarCola(lista, ev, id, (t, f) => avisar(t, 'info', { titulo: 'Retransmitiendo pendientes', clave: 'reenvio', progreso: f }));
-      if (fallidos.length) avisar(`Fallaron ${fallidos.length}: ${fallidos.join('; ')}.`, 'error', { titulo: 'Paquetes perdidos', clave: 'reenvio' });
-      else avisar(`Se enviaron ${lista.length} certificados pendientes.`, 'ok', { titulo: 'Retransmisión completa', clave: 'reenvio' });
+      const lista = await limitarPorCupo(todos);
+      const fallidos = await enviarCola(lista, ev, id, (t, f) => avisar(t, 'info', { titulo: 'Transmitiendo certificados', clave: 'reenvio', progreso: f }));
+      if (fallidos.length) avisar(`Fallaron ${fallidos.length}: ${fallidos.join('; ')}. Vuelve a enviar para reintentar solo esos.`, 'error', { titulo: 'Paquetes perdidos', clave: 'reenvio' });
+      else avisar(`Se enviaron ${lista.length} certificados.`, 'ok', { titulo: 'Transmisión completa', clave: 'reenvio' });
+      completo = !fallidos.length && lista.length === todos.length;
     }
   } catch (e) {
-    avisar(`Envío detenido: ${e.message}`, 'error', { titulo: e.message.startsWith('Cupo') ? 'Ancho de banda agotado' : 'Enlace interrumpido', clave: 'reenvio' });
+    avisar(e.message.startsWith('Cancelado') ? e.message : `Envío detenido: ${e.message}`, e.message.startsWith('Cancelado') ? 'aviso' : 'error', { titulo: errorDe(e), clave: 'reenvio' });
   } finally {
     enviando = false;
+    mostrarCupo();
   }
-  cargarHistorial();
+  await cargarHistorial();
+  if (completo) await respaldar(id);
+}
+
+/* ----- Respaldo: ZIP con certificados + Excel; habilita el borrado ----- */
+async function respaldar(id) {
+  try {
+    const j = await api(`/charla/${id}`);
+    if (!j.ok) throw new Error(j.error);
+    if (j.participantes.some((p) => p.asistio && p.estado !== 'enviado')) {
+      throw new Error('Hay certificados sin enviar: el respaldo se descarga cuando todos estén enviados.');
+    }
+    if (!j.participantes.some((p) => p.asistio)) throw new Error('Nadie está marcado como asistente.');
+    const [fondo, regular, negrita] = await cargarRecursos();
+    const ev = evDe(j.charla);
+    avisar('Empaquetando los certificados y el Excel…', 'info', { titulo: 'Preparando respaldo', clave: 'respaldo', progreso: 0 });
+    const zip = await construirRespaldo(
+      j,
+      (p) => crearCertificado({ fondo, regular, negrita, evento: ev, nombre: `${p.nombres} ${p.apellidos}`, emision: ev.emision }),
+      (i, n) => avisar(`Certificado ${i + 1} de ${n}…`, 'info', { titulo: 'Preparando respaldo', clave: 'respaldo', progreso: i / n }),
+    );
+    descargar(zip, `Respaldo ${nombreSeguro(j.charla.titulo)} ${j.charla.fecha}.zip`, 'application/zip');
+    const m = await api(`/charla/${id}/respaldo`, { method: 'POST' });
+    if (!m.ok) throw new Error(m.error);
+    avisar('Se descargó el ZIP con los certificados y el Excel. Ya puedes borrar esta charla cuando quieras.', 'ok', { titulo: 'Respaldo descargado', clave: 'respaldo' });
+    if (!$('#historial').hidden) cargarHistorial();
+  } catch (e) {
+    avisar(`No se pudo crear el respaldo: ${e.message}`, 'error', { titulo: 'Respaldo fallido', clave: 'respaldo' });
+  }
 }
 
 async function exportarExcel(id) {
-  const j = await api(`/charla/${id}`);
-  if (!j.ok) return avisar(`No se pudo exportar: ${j.error}`, 'error', { titulo: 'Exportación fallida', clave: 'excel' });
-  const { default: ExcelJS } = await import('exceljs');
-  const libro = new ExcelJS.Workbook();
-  const hoja = libro.addWorksheet('Participantes');
-  hoja.addRow(['Apellidos', 'Nombres', 'Correo', 'Asistió', 'Estado del envío', 'Enviado en', 'Error']);
-  hoja.getRow(1).font = { bold: true };
-  for (const p of j.participantes) {
-    hoja.addRow([p.apellidos, p.nombres, p.correo, p.asistio ? 'SI' : 'NO', p.estado, p.enviadoEn ?? '', p.error ?? '']);
+  try {
+    const j = await api(`/charla/${id}`);
+    if (!j.ok) throw new Error(j.error);
+    descargar(await excelDe(j), `${nombreSeguro(j.charla.titulo)} ${j.charla.fecha}.xlsx`, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    avisar('La lista se descargó como archivo Excel.', 'ok', { titulo: 'Descarga completa', clave: 'excel', ms: 4000 });
+  } catch (e) {
+    avisar(`No se pudo exportar: ${e.message}`, 'error', { titulo: 'Exportación fallida', clave: 'excel' });
   }
-  hoja.columns.forEach((c, i) => (c.width = [22, 22, 32, 9, 16, 20, 40][i]));
-  const blob = new Blob([await libro.xlsx.writeBuffer()], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-  const a = Object.assign(document.createElement('a'), {
-    href: URL.createObjectURL(blob),
-    download: `${j.charla.titulo.replace(/[^\w\- ]/g, '').trim() || 'charla'} ${j.charla.fecha}.xlsx`,
-  });
-  a.click();
-  URL.revokeObjectURL(a.href);
-  avisar('La lista se descargó como archivo Excel.', 'ok', { titulo: 'Descarga completa', clave: 'excel', ms: 4000 });
 }
 
+/* ----- Gestión de una charla: registros y asistencia ----- */
+let g = null;       // detalle de la charla abierta
+let gSucio = false; // hay cambios de asistencia sin guardar
+
+async function abrirGestion(id) {
+  try {
+    const j = await api(`/charla/${id}`);
+    if (!j.ok) throw new Error(j.error);
+    g = j;
+    gSucio = false;
+    renderGestion();
+    if (!$('#gestion').open) $('#gestion').showModal();
+  } catch (e) {
+    avisar(`No se pudo abrir la charla: ${e.message}`, 'error', { titulo: 'Sin respuesta', clave: 'gestion' });
+  }
+}
+
+function botonesGestion() {
+  const fin = finalizada(g.charla);
+  const porEnviar = g.participantes.filter((p) => p.asistio && p.estado !== 'enviado').length;
+  $('#g-todos').disabled = $('#g-guardar').disabled = $('#g-agregar').disabled = !fin;
+  $('#g-enviar').disabled = !fin || porEnviar === 0;
+  $('#g-enviar').textContent = porEnviar ? `Enviar certificados (${porEnviar})` : 'Enviar certificados';
+}
+
+function renderGestion() {
+  const c = g.charla;
+  const fin = finalizada(c);
+  $('#g-titulo').textContent = c.titulo;
+  $('#g-info').textContent = [fecha(c.fecha), c.hora, c.lugar, `${g.participantes.length} inscritos`].filter(Boolean).join(' · ');
+  $('#g-aviso').textContent = fin
+    ? 'Marca quién asistió y guarda. Solo ellos recibirán el certificado.'
+    : `La asistencia se podrá marcar cuando termine la charla (${hhmm(finDe(c))}).`;
+  $('#g-filas').replaceChildren(...g.participantes.map((p) => {
+    const tr = document.createElement('tr');
+    const marca = Object.assign(document.createElement('input'), { type: 'checkbox', checked: !!p.asistio, disabled: !fin || p.estado === 'enviado' });
+    marca.addEventListener('change', () => { p.asistio = marca.checked ? 1 : 0; gSucio = true; botonesGestion(); });
+    const tdMarca = document.createElement('td');
+    tdMarca.append(marca);
+    const interes = celda(p.interes ?? '');
+    interes.className = 'interes';
+    const envio = p.estado === 'enviado' ? 'Enviado' : p.estado === 'error' ? `Error: ${p.error ?? ''}` : p.asistio ? 'Pendiente' : '—';
+    tr.append(tdMarca, celda(`${p.apellidos} ${p.nombres}`), celda(p.correo), celda(p.entidad ?? ''), celda(p.semestre ?? ''), interes, celda(envio));
+    return tr;
+  }));
+  botonesGestion();
+}
+
+async function guardarAsistencia() {
+  const cambios = g.participantes.filter((p) => p.estado !== 'enviado').map((p) => ({ correo: p.correo, asistio: !!p.asistio }));
+  const j = await api(`/charla/${g.charla.id}/asistencia`, { method: 'POST', json: { cambios } });
+  if (!j.ok) throw new Error(j.error === 'charla_no_finalizada' ? 'la charla todavía no termina' : j.error);
+  gSucio = false;
+}
+
+$('#g-todos').addEventListener('click', () => {
+  g.participantes.forEach((p) => { if (p.estado !== 'enviado') p.asistio = 1; });
+  gSucio = true;
+  renderGestion();
+});
+$('#g-guardar').addEventListener('click', async () => {
+  try {
+    await guardarAsistencia();
+    avisar('La asistencia quedó guardada.', 'ok', { titulo: 'Asistencia guardada', clave: 'gestion', ms: 4000 });
+    await abrirGestion(g.charla.id);
+    cargarHistorial();
+  } catch (e) {
+    avisar(`No se pudo guardar la asistencia: ${e.message}`, 'error', { titulo: 'Asistencia no guardada', clave: 'gestion' });
+  }
+});
+$('#g-enviar').addEventListener('click', async () => {
+  try {
+    if (gSucio) await guardarAsistencia();
+  } catch (e) {
+    return avisar(`No se pudo guardar la asistencia: ${e.message}`, 'error', { titulo: 'Asistencia no guardada', clave: 'gestion' });
+  }
+  const id = g.charla.id;
+  $('#gestion').close(); // el progreso se ve en los avisos
+  await enviarDeCharla(id);
+});
+$('#g-cerrar').addEventListener('click', async () => {
+  if (gSucio && !(await confirmarRed('Hay cambios de asistencia sin guardar. Si cierras se pierden.', { titulo: 'Cambios sin guardar', si: 'Cerrar sin guardar' }))) return;
+  $('#gestion').close();
+});
+$('#g-agregar').addEventListener('click', () => {
+  $('#form-agregar').reset();
+  $('#agregar').returnValue = '';
+  $('#agregar').showModal();
+});
+$('#agregar').addEventListener('close', async () => {
+  if ($('#agregar').returnValue !== 'si') return;
+  const f = Object.fromEntries(new FormData($('#form-agregar')));
+  try {
+    const j = await api(`/charla/${g.charla.id}/participante`, { method: 'POST', json: f });
+    if (!j.ok) throw new Error(j.error === 'datos_invalidos' ? 'revisa nombres, apellidos y correo' : j.error);
+    avisar(`${f.nombres} ${f.apellidos} quedó agregado como asistente.`, 'ok', { titulo: 'Participante agregado', clave: 'gestion', ms: 4000 });
+    await abrirGestion(g.charla.id);
+    cargarHistorial();
+  } catch (e) {
+    avisar(`No se pudo agregar: ${e.message}`, 'error', { titulo: 'Alta fallida', clave: 'gestion' });
+  }
+});
+
+/* ----- Borrado: exige respaldo (el servidor lo comprueba) ----- */
 let aBorrar = null;
 function pedirBorrado(id) {
   aBorrar = charlas.find((c) => c.id === id);
   $('#titulo-borrar').textContent = aBorrar.titulo;
   const pend = aBorrar.asistentes - aBorrar.enviados;
-  $('#aviso-borrado').textContent = pend > 0
-    ? `Atención: ${pend} asistentes todavía no recibieron su certificado.` : '';
+  $('#aviso-borrado').textContent = !aBorrar.respaldoEn
+    ? 'Esta charla todavía no tiene respaldo descargado.' + (pend > 0 ? ` Además, ${pend} asistentes no recibieron su certificado.` : '')
+    : pend > 0 ? `Atención: ${pend} asistentes todavía no recibieron su certificado.` : '';
+  $('#exportar-borrado').textContent = aBorrar.asistentes > 0 && pend === 0 ? 'Descargar respaldo (ZIP)' : 'Descargar lista (Excel)';
   $('#titulo-escrito').value = '';
   $('#confirmar-borrado').disabled = true;
   $('#confirmar').returnValue = '';
   $('#confirmar').showModal();
 }
-$('#exportar-borrado').addEventListener('click', () => exportarExcel(aBorrar.id));
+$('#exportar-borrado').addEventListener('click', () => {
+  const completo = aBorrar.asistentes > 0 && aBorrar.asistentes === aBorrar.enviados;
+  return completo ? respaldar(aBorrar.id) : exportarExcel(aBorrar.id);
+});
 $('#titulo-escrito').addEventListener('input', (e) => {
   $('#confirmar-borrado').disabled = e.target.value.trim() !== aBorrar.titulo;
 });
 $('#confirmar').addEventListener('close', async () => {
   if ($('#confirmar').returnValue !== 'si') return;
   try {
-    const j = await api(`/charla/${aBorrar.id}`, { method: 'DELETE' });
+    let j = await api(`/charla/${aBorrar.id}`, { method: 'DELETE' });
+    if (j.error === 'sin_respaldo') {
+      if (!(await confirmarRed(`«${aBorrar.titulo}» no tiene respaldo descargado. Si la borras se pierden los registros, la asistencia y el estado de los envíos.`, { titulo: 'Borrar sin respaldo', si: 'Borrar de todas formas' }))) return;
+      j = await api(`/charla/${aBorrar.id}?forzar=1`, { method: 'DELETE' });
+    }
     if (!j.ok) throw new Error(j.error);
   } catch (e) {
     return avisar(`No se pudo borrar: ${e.message}`, 'error', { titulo: 'Borrado fallido', clave: 'borrado' });
   }
   avisar(`Se borró «${aBorrar.titulo}».`, 'ok', { titulo: 'Registro eliminado', clave: 'borrado' });
   cargarHistorial();
+});
+
+/* ---------- Crear charla y afiche con QR ---------- */
+let creada = null;       // { id, token, url, datos } una vez creada
+let fotoPonente = null;  // solo vive en el navegador
+let recAfiche;
+const datosCrear = () => Object.fromEntries(new FormData($('#form-crear')));
+const datosAfiche = () => (creada ? creada.datos : datosCrear());
+
+let colaAfiche = Promise.resolve();
+function pintarAfiche() {
+  colaAfiche = colaAfiche.then(async () => {
+    try {
+      recAfiche ??= Promise.all([cargarImagen(`${base}afiche/epn.png`), cargarImagen(`${base}detri_logo.png`)]);
+      const [logoEpn, logoDetri] = await recAfiche;
+      await dibujarAfiche($('#lienzo-afiche'), datosAfiche(), { logoEpn, logoDetri, fotoImg: fotoPonente, qrUrl: creada?.url });
+    } catch (e) {
+      avisar(`No se pudo dibujar el afiche: ${e.message}`, 'error', { titulo: 'Fallo al generar el afiche', clave: 'afiche' });
+    }
+  });
+  return colaAfiche;
+}
+
+let esperaAfiche;
+$('#form-crear').addEventListener('input', () => {
+  clearTimeout(esperaAfiche);
+  esperaAfiche = setTimeout(pintarAfiche, 250);
+});
+$('#foto-ponente').addEventListener('change', async (e) => {
+  const archivo = e.target.files[0];
+  try {
+    fotoPonente = archivo ? await createImageBitmap(archivo) : null;
+  } catch {
+    fotoPonente = null;
+    avisar('No se pudo leer esa imagen. Prueba con un JPG o PNG.', 'aviso', { titulo: 'Imagen no válida', clave: 'foto' });
+  }
+  pintarAfiche();
+});
+
+$('#crear-charla').addEventListener('click', async () => {
+  if (creada) return;
+  const d = datosCrear();
+  if (!d.titulo.trim() || !d.fecha || !d.hora || !(Number(d.duracion) >= 1)) {
+    return avisar('Completa al menos título, fecha, hora de inicio y duración.', 'aviso', { titulo: 'Trama incompleta', clave: 'crear', ms: 6000 });
+  }
+  $('#crear-charla').disabled = true;
+  try {
+    if (new Date(`${d.fecha}T${d.hora}:00-05:00`) <= new Date()
+      && !(await confirmarRed('La hora de inicio ya pasó: el QR nacería vencido y nadie podría registrarse.', { titulo: 'Registro ya cerrado', si: 'Crear de todos modos' }))) return;
+    const lista = await api('/charlas');
+    if (lista.ok && lista.charlas.length >= LIMITE_CHARLAS
+      && !(await confirmarRed(`Ya hay ${lista.charlas.length} charlas guardadas (límite recomendado: ${LIMITE_CHARLAS}).\n\nDescarga el respaldo de las charlas realizadas y bórralas en la pestaña Charlas.`, { titulo: 'Almacenamiento casi lleno', si: 'Crear de todas formas' }))) return;
+
+    const crear = (extra = {}) => api('/charla/crear', { method: 'POST', json: { ...d, ...extra } });
+    let j = await crear();
+    if (j.error === 'charla_parecida') {
+      const parecidas = j.parecidas.map((c) => `• ${c.titulo} (${fecha(c.fecha)})`).join('\n');
+      if (!(await confirmarRed(`Ya existe una charla parecida:\n${parecidas}\n\n¿Es una charla distinta?`, { titulo: 'Charla parecida', si: 'Sí, crear otra' }))) return;
+      j = await crear({ esNueva: true });
+    }
+    if (!j.ok) {
+      return avisar(j.error === 'charla_existente' ? 'Ya existe una charla con ese título y fecha.' : `No se pudo crear la charla (${j.error}).`, 'error', { titulo: 'Charla no creada', clave: 'crear' });
+    }
+    creada = { id: j.charlaId, token: j.token, url: urlRegistro(j.token), datos: d };
+    $('#form-crear').querySelectorAll('input').forEach((i) => (i.disabled = true));
+    $('#descargar-afiche').disabled = $('#copiar-enlace').disabled = false;
+    $('#nueva-charla').hidden = false;
+    await pintarAfiche();
+    avisar(`El registro estará abierto hasta las ${d.hora}. Descarga el afiche y compártelo.`, 'ok', { titulo: 'Charla creada', clave: 'crear' });
+  } catch (e) {
+    avisar(`No se pudo crear la charla: ${e.message}`, 'error', { titulo: 'Enlace interrumpido', clave: 'crear' });
+  } finally {
+    $('#crear-charla').disabled = !!creada;
+  }
+});
+
+$('#descargar-afiche').addEventListener('click', () =>
+  $('#lienzo-afiche').toBlob((b) => descargar(b, `Afiche ${nombreSeguro(creada.datos.titulo)}.png`, 'image/png')));
+$('#copiar-enlace').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(creada.url);
+    avisar('Enlace de registro copiado.', 'ok', { titulo: 'Enlace copiado', clave: 'enlace', ms: 4000 });
+  } catch {
+    avisar(creada.url, 'aviso', { titulo: 'Copia este enlace a mano', clave: 'enlace' });
+  }
+});
+$('#nueva-charla').addEventListener('click', () => {
+  creada = null;
+  fotoPonente = null;
+  $('#form-crear').reset();
+  $('#form-crear').querySelectorAll('input').forEach((i) => (i.disabled = false));
+  $('#crear-charla').disabled = false;
+  $('#descargar-afiche').disabled = $('#copiar-enlace').disabled = true;
+  $('#nueva-charla').hidden = true;
+  pintarAfiche();
 });

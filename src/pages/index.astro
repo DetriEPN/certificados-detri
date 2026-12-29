@@ -15,7 +15,7 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
     <title>Certificados DETRI</title>
     <link rel="icon" href={`${base}detri_logo.png`} />
   </head>
-  <body data-base={base} data-worker={import.meta.env.URL_CLOUDFLARE ?? ''}>
+  <body data-base={base} data-worker={import.meta.env.URL_CLOUDFLARE ?? ''} data-site={import.meta.env.SITE ?? ''}>
     <Marco />
     <main id="entrada" class="entrada">
       <form id="form-entrada" class="tarjeta">
@@ -31,13 +31,50 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
       <header>
         <strong>Certificados DETRI</strong>
         <nav>
-          <button data-tab="inicio" class="activa"><span>Inicio</span><svg class="enlace" viewBox="0 0 100 14" preserveAspectRatio="none" aria-hidden="true"><path pathLength="100" d="M0 7 H28 L34 2 L40 12 L46 4 L51 7 H100"/></svg></button>
-          <button data-tab="historial"><span>Historial</span><svg class="enlace" viewBox="0 0 100 14" preserveAspectRatio="none" aria-hidden="true"><path pathLength="100" d="M0 7 H28 L34 2 L40 12 L46 4 L51 7 H100"/></svg></button>
+          <button data-tab="crear" class="activa"><span>Crear</span><svg class="enlace" viewBox="0 0 100 14" preserveAspectRatio="none" aria-hidden="true"><path pathLength="100" d="M0 7 H28 L34 2 L40 12 L46 4 L51 7 H100"/></svg></button>
+          <button data-tab="historial"><span>Charlas</span><svg class="enlace" viewBox="0 0 100 14" preserveAspectRatio="none" aria-hidden="true"><path pathLength="100" d="M0 7 H28 L34 2 L40 12 L46 4 L51 7 H100"/></svg></button>
+          <button data-tab="inicio"><span>Desde Excel</span><svg class="enlace" viewBox="0 0 100 14" preserveAspectRatio="none" aria-hidden="true"><path pathLength="100" d="M0 7 H28 L34 2 L40 12 L46 4 L51 7 H100"/></svg></button>
           <button data-tab="ayuda"><span>Ayuda</span><svg class="enlace" viewBox="0 0 100 14" preserveAspectRatio="none" aria-hidden="true"><path pathLength="100" d="M0 7 H28 L34 2 L40 12 L46 4 L51 7 H100"/></svg></button>
         </nav>
       </header>
 
-      <section id="inicio">
+      <section id="crear">
+        <div class="contenido">
+          <div class="columnas">
+            <div class="panel-datos">
+              <form id="form-crear" class="tarjeta" autocomplete="off">
+                <h2>Crear charla</h2>
+                <label>Título <input name="titulo" maxlength="300" /></label>
+                <label>Subtítulo (opcional) <input name="subtitulo" maxlength="160" /></label>
+                <div class="rejilla">
+                  <label>Fecha <input name="fecha" type="date" /></label>
+                  <label>Hora de inicio <input name="hora" type="time" /></label>
+                </div>
+                <div class="rejilla">
+                  <label>Duración (horas) <input name="duracion" type="number" min="1" max="24" value="1" /></label>
+                  <label>Lugar <input name="lugar" maxlength="200" /></label>
+                </div>
+                <label>Ponente <input name="ponente" maxlength="200" /></label>
+                <label>Cargo (opcional) <input name="cargo" maxlength="120" /></label>
+                <label>Empresa o institución (opcional) <input name="empresa" maxlength="120" /></label>
+                <label>Foto del ponente (opcional) <input id="foto-ponente" type="file" accept="image/*" /></label>
+                <button id="crear-charla" type="button">Crear charla y generar QR</button>
+                <p class="nota">El QR del afiche lleva a un formulario de registro y deja de funcionar a la hora de inicio. La foto no se guarda: solo se usa para dibujar el afiche en tu navegador.</p>
+              </form>
+            </div>
+            <div class="tarjeta">
+              <canvas id="lienzo-afiche" aria-label="Vista previa del afiche"></canvas>
+              <p class="botones izq">
+                <button id="descargar-afiche" type="button" disabled>Descargar afiche (PNG)</button>
+                <button id="copiar-enlace" type="button" class="secundario" disabled>Copiar enlace</button>
+                <button id="nueva-charla" type="button" class="secundario" hidden>Crear otra charla</button>
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="inicio" hidden>
         <div class="contenido">
           <div class="columnas">
             <div class="panel-datos">
@@ -72,21 +109,59 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
 
       <section id="historial" hidden>
         <div class="contenido tarjeta">
-          <h2>Historial</h2>
+          <h2>Charlas recientes</h2>
+          <p id="alerta-retencion" class="alerta" role="status" hidden></p>
           <p id="estado-historial" class="nota" role="status">Cargando…</p>
-          <table>
-            <thead><tr><th>Charla</th><th>Fecha</th><th>Enviados</th><th></th></tr></thead>
-            <tbody id="filas-historial"></tbody>
-          </table>
+          <div class="tabla-scroll">
+            <table>
+              <thead><tr><th>Charla</th><th>Fecha</th><th>Registro</th><th>Inscritos</th><th>Asistieron</th><th>Enviados</th><th></th></tr></thead>
+              <tbody id="filas-historial"></tbody>
+            </table>
+          </div>
+
           <dialog id="confirmar">
             <form method="dialog">
               <p>Para borrar, escribe el título: <strong id="titulo-borrar"></strong></p>
               <p id="aviso-borrado" class="error"></p>
               <input id="titulo-escrito" />
               <p class="botones">
-                <button type="button" id="exportar-borrado" class="secundario">Descargar lista (Excel)</button>
+                <button type="button" id="exportar-borrado" class="secundario">Descargar respaldo</button>
                 <button value="no" class="secundario">Cancelar</button>
                 <button value="si" id="confirmar-borrado" disabled>Borrar</button>
+              </p>
+            </form>
+          </dialog>
+
+          <dialog id="gestion">
+            <h2 id="g-titulo"></h2>
+            <p id="g-info" class="nota"></p>
+            <p id="g-aviso" class="nota"></p>
+            <div class="tabla-scroll">
+              <table>
+                <thead><tr><th>Asistió</th><th>Nombre</th><th>Correo</th><th>Entidad</th><th>Sem.</th><th>Qué le llamó la atención</th><th>Envío</th></tr></thead>
+                <tbody id="g-filas"></tbody>
+              </table>
+            </div>
+            <p class="botones">
+              <button type="button" id="g-todos" class="secundario">Marcar todos</button>
+              <button type="button" id="g-agregar" class="secundario">Agregar participante</button>
+              <button type="button" id="g-guardar" class="secundario">Guardar asistencia</button>
+              <button type="button" id="g-enviar">Enviar certificados</button>
+              <button type="button" id="g-cerrar" class="secundario">Cerrar</button>
+            </p>
+          </dialog>
+
+          <dialog id="agregar">
+            <form id="form-agregar" method="dialog">
+              <h2>Agregar participante</h2>
+              <p class="nota">Para quien asistió pero no se registró.</p>
+              <label>Nombres <input name="nombres" required maxlength="120" /></label>
+              <label>Apellidos <input name="apellidos" required maxlength="120" /></label>
+              <label>Correo <input name="correo" type="email" required maxlength="150" /></label>
+              <label>Entidad <input name="entidad" maxlength="120" /></label>
+              <p class="botones">
+                <button value="no" class="secundario" formnovalidate>Cancelar</button>
+                <button value="si">Agregar</button>
               </p>
             </form>
           </dialog>
@@ -100,7 +175,14 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
           <ol>
             <li>Llena la hoja <b>Evento</b> y la hoja <b>Participantes</b>.</li>
             <li>En <b>Asistió</b> escribe SI o NO. Solo los SI reciben certificado.</li>
-            <li>Sube el archivo en Inicio y revisa la vista previa.</li>
+            <li>Sube el archivo en <b>Desde Excel</b> y revisa la vista previa.</li>
+          </ol>
+          <h3>Flujo normal (con registro por QR)</h3>
+          <ol>
+            <li><b>Crear:</b> llena los datos, crea la charla y descarga el afiche. El QR abre el formulario de registro y deja de funcionar a la hora de inicio.</li>
+            <li><b>Charlas &gt; Gestionar:</b> cuando la charla termina, marca quién asistió (puedes agregar a quien no se registró).</li>
+            <li><b>Enviar certificados:</b> solo los que asistieron lo reciben. Al terminar se descarga el respaldo (ZIP con los certificados y el Excel).</li>
+            <li>Se guardan pocas charlas: cuando salga el aviso, descarga el respaldo y borra las ya realizadas.</li>
           </ol>
         </div>
       </section>

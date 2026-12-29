@@ -1,0 +1,68 @@
+---
+import Marco from '../components/Marco.astro';
+import '../styles/global.css';
+
+const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
+const semestres = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'Egresado/a', 'Posgrado', 'Otro'];
+---
+
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>Registro a la charla · DETRI</title>
+    <link rel="icon" href={`${base}detri_logo.png`} />
+  </head>
+  <body data-worker={import.meta.env.URL_CLOUDFLARE ?? ''}>
+    <Marco />
+    <main class="registro">
+      <section id="estado" class="tarjeta centro">
+        <img src={`${base}detri_logo.png`} alt="DETRI" width="90" />
+        <p id="mensaje">Cargando…</p>
+      </section>
+
+      <form id="formulario" class="tarjeta" hidden autocomplete="on">
+        <div class="registro-cabecera">
+          <img src={`${base}detri_logo.png`} alt="DETRI" width="70" />
+          <div>
+            <p class="nota">Registro a la charla</p>
+            <h1 id="titulo"></h1>
+            <p id="detalle" class="nota"></p>
+          </div>
+        </div>
+
+        <div class="rejilla">
+          <label>Primer nombre <input name="nombre1" required maxlength="60" autocomplete="given-name" /></label>
+          <label>Segundo nombre <input name="nombre2" maxlength="60" /></label>
+          <label>Primer apellido <input name="apellido1" required maxlength="60" autocomplete="family-name" /></label>
+          <label>Segundo apellido <input name="apellido2" maxlength="60" /></label>
+        </div>
+        <label>Correo electrónico <input name="correo" type="email" required maxlength="150" autocomplete="email" /></label>
+        <div class="rejilla">
+          <label>Entidad <input name="entidad" required maxlength="120" placeholder="Ej.: EPN, otra universidad, empresa…" /></label>
+          <label>Semestre
+            <select name="semestre" required>
+              <option value="">Selecciona…</option>
+              {semestres.map((s) => <option value={s}>{s}</option>)}
+            </select>
+          </label>
+        </div>
+        <label>¿Qué le llamó la atención de la charla? <textarea name="interes" required maxlength="500" rows="3"></textarea></label>
+
+        <input name="web" class="trampa" tabindex="-1" autocomplete="off" aria-hidden="true" />
+
+        <label class="consentimiento">
+          <input type="checkbox" name="consentimiento" required />
+          <span>
+            Autorizo a la Comisión de Vinculación del DETRI (EPN) a usar estos datos únicamente para gestionar mi registro y emitir el
+            certificado de asistencia. Se conservan solo el tiempo necesario y puedo pedir su rectificación o eliminación a la Comisión.
+          </span>
+        </label>
+
+        <button id="enviar" type="submit">Registrarme</button>
+      </form>
+    </main>
+    <script src="../scripts/registro.js"></script>
+  </body>
+</html>

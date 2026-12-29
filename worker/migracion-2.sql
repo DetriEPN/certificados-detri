@@ -1,0 +1,13 @@
+ALTER TABLE charlas ADD COLUMN hora_inicio TEXT;
+ALTER TABLE charlas ADD COLUMN inicio_utc TEXT;
+ALTER TABLE charlas ADD COLUMN lugar TEXT;
+ALTER TABLE charlas ADD COLUMN ponente TEXT;
+ALTER TABLE charlas ADD COLUMN token_registro TEXT;
+ALTER TABLE charlas ADD COLUMN fecha_emision TEXT;
+ALTER TABLE charlas ADD COLUMN respaldo_en TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_charlas_token ON charlas(token_registro);
+ALTER TABLE inscripciones ADD COLUMN entidad TEXT;
+ALTER TABLE inscripciones ADD COLUMN semestre TEXT;
+ALTER TABLE inscripciones ADD COLUMN interes TEXT;
+ALTER TABLE inscripciones ADD COLUMN origen TEXT NOT NULL DEFAULT 'excel';
+ALTER TABLE inscripciones ADD COLUMN registrado_en TEXT;

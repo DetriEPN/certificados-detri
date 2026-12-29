@@ -4,8 +4,17 @@ CREATE TABLE IF NOT EXISTS charlas (
   fecha TEXT NOT NULL,
   duracion_horas INTEGER NOT NULL,
   creada_en TEXT NOT NULL DEFAULT (datetime('now')),
+  hora_inicio TEXT,
+  inicio_utc TEXT,
+  lugar TEXT,
+  ponente TEXT,
+  token_registro TEXT,
+  fecha_emision TEXT,
+  respaldo_en TEXT,
   UNIQUE (titulo, fecha)
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_charlas_token ON charlas(token_registro);
 
 CREATE TABLE IF NOT EXISTS personas (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -21,6 +30,11 @@ CREATE TABLE IF NOT EXISTS inscripciones (
   estado_envio TEXT NOT NULL DEFAULT 'pendiente' CHECK (estado_envio IN ('pendiente', 'enviado', 'error')),
   enviado_en TEXT,
   ultimo_error TEXT,
+  entidad TEXT,
+  semestre TEXT,
+  interes TEXT,
+  origen TEXT NOT NULL DEFAULT 'excel',
+  registrado_en TEXT,
   PRIMARY KEY (charla_id, persona_id)
 );
 
