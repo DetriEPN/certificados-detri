@@ -203,7 +203,7 @@ textarea { resize: vertical; }
 .acciones { display: flex; flex-wrap: wrap; gap: .4rem; width: 17.6rem; margin-left: auto; }
 .acciones button, #gestion .botones button { padding: .4rem .5rem; font-size: .82rem; white-space: nowrap; text-align: center; }
 .acciones button { flex: 1 1 5.2rem; }
-#historial th:nth-child(n+4):nth-child(-n+6), #historial td:nth-child(n+4):nth-child(-n+6) { text-align: center; }
+#historial table:not(.t-gestion) th:nth-child(n+4):nth-child(-n+6), #historial table:not(.t-gestion) td:nth-child(n+4):nth-child(-n+6) { text-align: center; }
 #historial td { vertical-align: middle; }
 #gestion th:nth-child(1), #gestion td:nth-child(1), #gestion th:nth-child(5), #gestion td:nth-child(5) { text-align: center; }
 .botones button { flex: 1 1 0; }
@@ -213,7 +213,16 @@ textarea { resize: vertical; }
 .chico { display: block; color: #667; font-weight: 400; font-size: .8rem; }
 #gestion { width: min(1050px, 96vw); max-width: 96vw; max-height: 92vh; }
 #gestion td { vertical-align: top; font-size: .88rem; }
-#gestion td.interes { max-width: 260px; }
+#gestion .tabla-scroll { max-height: 55vh; overflow: auto; }
+.t-gestion { table-layout: fixed; min-width: 860px; }
+.t-gestion th:nth-child(1) { width: 4.6rem; }
+.t-gestion th:nth-child(2) { width: 13%; }
+.t-gestion th:nth-child(3) { width: 19%; }
+.t-gestion th:nth-child(4) { width: 11%; }
+.t-gestion th:nth-child(5) { width: 3.6rem; }
+.t-gestion th:nth-child(7) { width: 6.2rem; }
+.t-gestion td { overflow-wrap: anywhere; word-break: break-word; }
+.t-gestion thead th { position: sticky; top: 0; background: #fff; z-index: 1; }
 #gestion input[type="checkbox"] { width: 1.2rem; height: 1.2rem; margin: 0; }
 #gestion .botones { display: grid; grid-template-columns: repeat(5, 1fr); gap: .6rem; margin-top: 1rem; }
 @media (max-width: 760px) { #gestion .botones { grid-template-columns: repeat(2, 1fr); } .acciones { width: 13.6rem; } }
