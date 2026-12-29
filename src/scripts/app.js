@@ -5,6 +5,7 @@ import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
 import { leerExcel } from './excel.js';
 import { crearCertificado } from './certificado.js';
 import { avisar, cerrarAviso, confirmarRed } from './avisos.js';
+import { textoDuracion } from './duracion.js';
 import { dibujarAfiche, cargarImagen, qrComoPng } from './afiche.js';
 import { construirRespaldo, excelDe, descargar, nombreSeguro } from './respaldo.js';
 
@@ -201,7 +202,7 @@ async function enviarUno(p, ev, recursosPdf, charlaId, extra = {}) {
           texto: [
             `Estimado/a ${p.nombres} ${p.apellidos}:`,
             '',
-            `Agradecemos su participación en la charla "${ev.titulo}", realizada el ${ev.fecha.split('-').reverse().join('/')} con una duración de ${ev.duracion} ${Number(ev.duracion) === 1 ? 'hora' : 'horas'}.`,
+            `Agradecemos su participación en la charla "${ev.titulo}", realizada el ${ev.fecha.split('-').reverse().join('/')} con una duración de ${textoDuracion(ev.duracion)}.`,
             '',
             'Adjunto a este correo encontrará su certificado de asistencia en formato PDF.',
             '',
@@ -396,7 +397,9 @@ let charlas = [];
 
 const evDe = (c) => ({ titulo: c.titulo, fecha: c.fecha, duracion: String(c.duracion), emision: c.emision ?? hoy() });
 const finDe = (c) => (c.inicioUtc ? Date.parse(c.inicioUtc) + c.duracion * 3600000 : 0);
-const finalizada = (c) => Date.now() >= finDe(c);
+// La asistencia se puede marcar desde 30 min antes del final (a veces la charla termina antes), nunca antes del inicio.
+const aperturaAsistencia = (c) => (c.inicioUtc ? Math.max(Date.parse(c.inicioUtc), finDe(c) - 30 * 60000) : 0);
+const finalizada = (c) => Date.now() >= aperturaAsistencia(c);
 const hhmm = (ms) => new Date(ms).toLocaleTimeString('es-EC', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'America/Guayaquil' });
 const estadoRegistro = (c) => (!c.inicioUtc ? 'Desde Excel' : Date.now() < Date.parse(c.inicioUtc) ? `Abierto hasta ${c.hora}` : 'Cerrado');
 const diasDesde = (iso) => (Date.now() - Date.parse(`${iso}T12:00:00-05:00`)) / 864e5;
@@ -593,7 +596,7 @@ function renderGestion() {
   $('#g-info').textContent = [fecha(c.fecha), c.hora, c.lugar, `${g.participantes.length} inscritos`].filter(Boolean).join(' · ');
   $('#g-aviso').textContent = fin
     ? 'Marca quién asistió y guarda. Solo ellos recibirán el certificado.'
-    : `La asistencia se podrá marcar cuando termine la charla (${hhmm(finDe(c))}).`;
+    : `La asistencia se podrá marcar a partir de las ${hhmm(aperturaAsistencia(c))} (30 minutos antes de que termine la charla).`;
   $('#g-filas').replaceChildren(...g.participantes.map((p) => {
     const tr = document.createElement('tr');
     const marca = Object.assign(document.createElement('input'), { type: 'checkbox', checked: !!p.asistio, disabled: !fin || p.estado === 'enviado' });
@@ -612,7 +615,7 @@ function renderGestion() {
 async function guardarAsistencia() {
   const cambios = g.participantes.filter((p) => p.estado !== 'enviado').map((p) => ({ correo: p.correo, asistio: !!p.asistio }));
   const j = await api(`/charla/${g.charla.id}/asistencia`, { method: 'POST', json: { cambios } });
-  if (!j.ok) throw new Error(j.error === 'charla_no_finalizada' ? 'la charla todavía no termina' : j.error);
+  if (!j.ok) throw new Error(j.error === 'charla_no_finalizada' ? 'todavía no se puede marcar la asistencia' : j.error);
   gSucio = false;
 }
 
@@ -742,7 +745,7 @@ $('#foto-ponente').addEventListener('change', async (e) => {
 $('#crear-charla').addEventListener('click', async () => {
   if (creada) return;
   const d = datosCrear();
-  if (!d.titulo.trim() || !d.fecha || !d.hora || !(Number(d.duracion) >= 1)) {
+  if (!d.titulo.trim() || !d.fecha || !d.hora || !(Number(d.duracion) >= 5)) {
     return avisar('Completa al menos título, fecha, hora de inicio y duración.', 'aviso', { titulo: 'Trama incompleta', clave: 'crear', ms: 6000 });
   }
   $('#crear-charla').disabled = true;
@@ -753,7 +756,7 @@ $('#crear-charla').addEventListener('click', async () => {
     if (lista.ok && lista.charlas.length >= LIMITE_CHARLAS
       && !(await confirmarRed(`Ya hay ${lista.charlas.length} charlas guardadas (límite recomendado: ${LIMITE_CHARLAS}).\n\nDescarga el respaldo de las charlas realizadas y bórralas en la pestaña Charlas.`, { titulo: 'Almacenamiento casi lleno', si: 'Crear de todas formas' }))) return;
 
-    const crear = (extra = {}) => api('/charla/crear', { method: 'POST', json: { ...d, ...extra } });
+    const crear = (extra = {}) => api('/charla/crear', { method: 'POST', json: { ...d, duracion: Number(d.duracion) / 60, ...extra } });
     let j = await crear();
     if (j.error === 'charla_parecida') {
       const parecidas = j.parecidas.map((c) => `• ${c.titulo} (${fecha(c.fecha)})`).join('\n');

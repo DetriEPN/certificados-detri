@@ -51,7 +51,7 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
                   <label>Hora de inicio <input name="hora" type="time" /></label>
                 </div>
                 <div class="rejilla">
-                  <label>Duración (horas) <input name="duracion" type="number" min="1" max="24" value="1" /></label>
+                  <label>Duración (minutos) <input name="duracion" type="number" min="5" max="1440" step="5" value="60" /></label>
                   <label>Lugar <input name="lugar" maxlength="200" /></label>
                 </div>
                 <label>Ponente <input name="ponente" maxlength="200" /></label>
@@ -180,7 +180,7 @@ const base = import.meta.env.BASE_URL.replace(/\/?$/, '/');
           <h3>Flujo normal (con registro por QR)</h3>
           <ol>
             <li><b>Crear:</b> llena los datos, crea la charla y descarga el afiche. El QR abre el formulario de registro y deja de funcionar a la hora de inicio.</li>
-            <li><b>Charlas &gt; Gestionar:</b> cuando la charla termina, marca quién asistió (puedes agregar a quien no se registró).</li>
+            <li><b>Charlas &gt; Gestionar:</b> desde 30 minutos antes de que termine la charla, marca quién asistió (puedes agregar a quien no se registró).</li>
             <li><b>Enviar certificados:</b> solo los que asistieron lo reciben. Al terminar se descarga el respaldo (ZIP con los certificados y el Excel).</li>
             <li>Se guardan pocas charlas: cuando salga el aviso, descarga el respaldo y borra las ya realizadas.</li>
           </ol>

@@ -246,8 +246,9 @@ async function crearCharla(req, env, cors) {
   const titulo = recortar(d.titulo, 300);
   const fecha = String(d.fecha || '');
   const hora = String(d.hora || '');
-  const horas = Number(d.duracion);
-  if (!titulo || !/^\d{4}-\d{2}-\d{2}$/.test(fecha) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(hora) || !Number.isInteger(horas) || horas < 1 || horas > 24) {
+  const minutos = Math.round(Number(d.duracion) * 60);
+  const horas = minutos / 60;
+  if (!titulo || !/^\d{4}-\d{2}-\d{2}$/.test(fecha) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(hora) || !Number.isFinite(minutos) || minutos < 5 || minutos > 1440) {
     return json({ ok: false, error: 'charla_invalida' }, 400, cors);
   }
   const inicio = inicioUtc(fecha, hora);
@@ -332,7 +333,10 @@ async function registrar(token, req, env, cors) {
 async function charlaFinalizada(id, env) {
   const c = await env.DB.prepare('SELECT inicio_utc, duracion_horas FROM charlas WHERE id = ?').bind(id).first();
   if (!c) return { error: 'charla_no_encontrada', status: 404 };
-  if (c.inicio_utc && Date.now() < Date.parse(c.inicio_utc) + c.duracion_horas * 3600000) {
+  // Desde 30 min antes del final (a veces la charla termina antes), pero nunca antes del inicio.
+  const inicio = Date.parse(c.inicio_utc);
+  const apertura = Math.max(inicio, inicio + c.duracion_horas * 3600000 - 30 * 60000);
+  if (c.inicio_utc && Date.now() < apertura) {
     return { error: 'charla_no_finalizada', status: 409 };
   }
   return {};

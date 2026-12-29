@@ -1,3 +1,4 @@
+import { textoDuracion } from './duracion.js';
 import { PDFDocument, rgb } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 
@@ -62,8 +63,7 @@ export async function crearCertificado({ fondo, regular, negrita, evento, nombre
   centrado('Por haber participado, en calidad de ASISTENTE, en la charla', 342, 16, { esp: 0.5 });
   // Un título largo ocupa varias líneas y empuja lo que sigue.
   let y = parrafo(evento.titulo, 371, 16, 19, { fuente: b, ancho: 620 });
-  const horas = Number(evento.duracion) === 1 ? 'hora' : 'horas';
-  centrado(`realizada el ${fechaCorta(evento.fecha)} con una duración de ${evento.duracion} ${horas}.`, y + 9, 15, { esp: 1 });
+  centrado(`realizada el ${fechaCorta(evento.fecha)} con una duración de ${textoDuracion(evento.duracion)}.`, y + 9, 15, { esp: 1 });
   centrado('Quito - Ecuador', y + 38, 13, { esp: 0.8 });
   centrado(emision, y + 59, 13, { esp: 0.8 });
 
